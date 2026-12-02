@@ -11,6 +11,8 @@ HOOKS_DIR="$HOME/.efficlaude/hooks"
 SERVER_DIR="$HOME/.efficlaude/server"
 BIN_DIR="$HOME/.efficlaude/bin"
 SHELL_DIR="$HOME/.efficlaude/shell"
+VENV_DIR="$HOME/.efficlaude/venv"
+VENV_PYTHON="$VENV_DIR/bin/python"
 COMMANDS=("ec-setup" "ec-brainstorm" "ec-plan" "ec-refine" "ec-execute" "ec-review" "ec-git" "ec-selfhealing")
 AGENTS=("ec-react" "ec-vue" "ec-nextjs" "ec-typescript" "ec-tailwind" "ec-react-native" "ec-flutter" "ec-ios" "ec-android" "ec-mobile-perf" "ec-python" "ec-nodejs" "ec-golang" "ec-java" "ec-php" "ec-sql" "ec-nosql" "ec-migration" "ec-unit-test" "ec-e2e" "ec-api-test" "ec-docker" "ec-cicd" "ec-cloud" "ec-security" "ec-performance" "ec-refactor" "ec-reviewer" "ec-api-design" "ec-architect" "ec-llm" "ec-antislop")
 SERVER_FILES=("worker.py" "memory.py" "embedder.py" "docs.py" "graph.py" "logger.py" "file_lock.py" "purge_noise.py" "requirements.txt" "start.sh" "stop.sh" "watchdog.sh")
@@ -239,9 +241,28 @@ fi
 # ── 6. Install Python dependencies ───────────────────────────────────────────
 if want_component pydeps; then
 step "Installing Python dependencies"
-pip3 install -q -r "$SERVER_DIR/requirements.txt" \
-  || fail "Failed to install Python dependencies" "Check pip3 and $SERVER_DIR/requirements.txt, then re-run this installer"
-echo "  ✓ Python dependencies installed"
+# The worker runs from its own venv, never the global python3. tree-sitter-languages
+# only ships wheels up to CPython 3.12, so a global pip3 on a newer Python cannot
+# resolve it, and installing into the global site-packages would leave the daemon
+# (which launches a specific interpreter) without its dependencies anyway.
+if [ ! -x "$VENV_PYTHON" ]; then
+  VENV_BASE=""
+  for candidate in python3.12 python3.11 python3.10 python3.9 python3; do
+    if command -v "$candidate" &>/dev/null \
+       && "$candidate" -c 'import sys; sys.exit(0 if (3, 8) <= sys.version_info[:2] <= (3, 12) else 1)' 2>/dev/null; then
+      VENV_BASE="$candidate"
+      break
+    fi
+  done
+  [ -n "$VENV_BASE" ] \
+    || fail "No Python 3.8–3.12 found for the worker venv" "Install Python 3.12 (e.g. brew install python@3.12), then re-run this installer"
+  "$VENV_BASE" -m venv "$VENV_DIR" \
+    || fail "Failed to create the worker venv at $VENV_DIR" "Check that $VENV_BASE can create virtualenvs, then re-run this installer"
+  echo "  ✓ Worker venv created ($("$VENV_PYTHON" --version 2>&1))"
+fi
+"$VENV_PYTHON" -m pip install -q --disable-pip-version-check -r "$SERVER_DIR/requirements.txt" \
+  || fail "Failed to install Python dependencies" "Check $VENV_DIR and $SERVER_DIR/requirements.txt, then re-run this installer"
+echo "  ✓ Python dependencies installed into $VENV_DIR"
 fi
 
 # ── 7. Register hooks in ~/.claude/settings.json ─────────────────────────────
@@ -350,6 +371,12 @@ fi
 if want_component daemon; then
 step "Registering auto-start daemon"
 
+# Both launcher templates run $VENV_PYTHON. Registering them without the venv
+# gives a daemon that crash-loops on its first import, so stop here instead.
+if [ ! -x "$VENV_PYTHON" ]; then
+  fail "Worker venv missing at $VENV_DIR" "Re-run this installer with the pydeps component (e.g. --only=pydeps,daemon)"
+fi
+
 if [[ "$OSTYPE" == "darwin"* ]]; then
   PLIST_DEST="$HOME/Library/LaunchAgents/com.efficlaude.worker.plist"
 
@@ -377,7 +404,7 @@ elif command -v systemctl &>/dev/null; then
 
 else
   echo "  ℹ Daemon auto-start not configured for this OS."
-  echo "    Start manually with: python3 ~/.efficlaude/server/worker.py &"
+  echo "    Start manually with: ~/.efficlaude/server/start.sh"
 fi
 fi
 

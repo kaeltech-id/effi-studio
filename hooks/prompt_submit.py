@@ -45,13 +45,33 @@ REMOTE_VERSION_CACHE = os.path.expanduser("~/.efficlaude/.remote_version")
 VERSION_URL = "https://raw.githubusercontent.com/kaeltech-id/effi-studio/main/VERSION"
 
 
-def get_project_name():
+def _project_root():
+    """Nearest ancestor with .claude/project-config.json, else git toplevel, else cwd."""
+    cwd = os.getcwd()
+    d = Path(cwd).resolve()
+    for candidate in [d, *d.parents]:
+        if (candidate / ".claude" / "project-config.json").is_file():
+            return str(candidate)
     try:
-        config_path = os.path.join(os.getcwd(), ".claude", "project-config.json")
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, cwd=cwd, timeout=3
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    except Exception:
+        pass
+    return cwd
+
+
+def get_project_name():
+    root = _project_root()
+    try:
+        config_path = os.path.join(root, ".claude", "project-config.json")
         with open(config_path) as f:
             return json.load(f).get("project_name", "unknown")
     except Exception:
-        return os.path.basename(os.getcwd())
+        return os.path.basename(root)
 
 
 def fetch(url, timeout=2):
@@ -170,7 +190,7 @@ def refresh_update_cache():
 
 def check_context_staleness():
     try:
-        stack_path = os.path.join(os.getcwd(), ".claude", "context", "stack.md")
+        stack_path = os.path.join(_project_root(), ".claude", "context", "stack.md")
         with open(stack_path) as f:
             header = f.read(300)
         match = re.search(r'<!--\s*last_updated:\s*(\d{4}-\d{2}-\d{2})\s*-->', header)

@@ -656,3 +656,66 @@ def test_docs_gate_drops_thin_chunks():
     assert _docs_gate([short]) == []
     assert _docs_gate([jinja_link]) == []
     assert _docs_gate([tiny_heading]) == [tiny_heading]
+
+def _project(tmp_path, name="myproject"):
+    root = tmp_path / "workspace"
+    (root / ".claude").mkdir(parents=True)
+    (root / ".claude" / "project-config.json").write_text(json.dumps({"project_name": name}))
+    sub = root / "repo" / "src" / "main"
+    sub.mkdir(parents=True)
+    return root, sub
+
+
+class TestProjectRoot:
+    @pytest.mark.parametrize("hook", ["session_stop", "post_tool_use", "prompt_submit"])
+    def test_finds_config_in_ancestor_from_subdir(self, tmp_path, monkeypatch, hook):
+        root, sub = _project(tmp_path)
+        monkeypatch.chdir(sub)
+        module = __import__(hook)
+        assert module._project_root() == str(root.resolve())
+        assert module.get_project_name() == "myproject"
+
+    def test_falls_back_to_git_toplevel_without_config(self, tmp_path, monkeypatch):
+        import subprocess
+        repo = tmp_path / "gitrepo"
+        (repo / "nested").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        monkeypatch.chdir(repo / "nested")
+        from session_stop import _project_root, get_project_name
+        assert _project_root() == str(repo.resolve())
+        assert get_project_name() == "gitrepo"
+
+    def test_falls_back_to_cwd_outside_git_and_config(self, tmp_path, monkeypatch):
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        monkeypatch.chdir(plain)
+        from session_stop import _project_root
+        with patch("subprocess.run", return_value=MagicMock(returncode=128, stdout="")):
+            assert _project_root() == str(plain)
+
+    def test_auto_export_writes_to_project_root_from_subdir(self, tmp_path, monkeypatch):
+        root, sub = _project(tmp_path)
+        monkeypatch.chdir(sub)
+
+        def ctx(data):
+            mock = MagicMock()
+            mock.__enter__ = MagicMock(return_value=mock)
+            mock.__exit__ = MagicMock(return_value=False)
+            mock.read = MagicMock(return_value=json.dumps(data).encode())
+            return mock
+
+        responses = [ctx({"observations": []}), ctx({"nodes": []})]
+        with patch("urllib.request.urlopen", side_effect=responses):
+            from session_stop import auto_export
+            auto_export("myproject")
+
+        assert (root / ".claude" / "memory-export.json").exists()
+        assert not (sub / ".claude").exists()
+
+    def test_context_staleness_reads_root_stack_from_subdir(self, tmp_path, monkeypatch):
+        root, sub = _project(tmp_path)
+        (root / ".claude" / "context").mkdir()
+        (root / ".claude" / "context" / "stack.md").write_text("<!-- last_updated: 2020-01-01 -->\n")
+        monkeypatch.chdir(sub)
+        from prompt_submit import check_context_staleness
+        assert "days ago" in check_context_staleness()

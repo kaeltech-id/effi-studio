@@ -6,7 +6,7 @@
   <string>com.efficlaude.worker</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/python3</string>
+    <string>EFFICLAUDE_HOME/venv/bin/python</string>
     <string>EFFICLAUDE_HOME/server/worker.py</string>
   </array>
   <key>RunAtLoad</key>
