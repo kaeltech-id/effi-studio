@@ -1,6 +1,9 @@
 #!/bin/bash
 
 WORKER="$HOME/.efficlaude/server/worker.py"
+# The worker's dependencies live in its venv; fall back to python3 only when it is absent.
+PYTHON="$HOME/.efficlaude/venv/bin/python"
+[ -x "$PYTHON" ] || PYTHON="python3"
 LOGFILE="$HOME/.efficlaude/worker.log"
 PIDFILE="$HOME/.efficlaude/worker.pid"
 WATCHDOG_PIDFILE="$HOME/.efficlaude/watchdog.pid"
@@ -17,7 +20,7 @@ while true; do
     continue
   fi
   echo "[$(date)] Starting worker..." >> "$LOGFILE"
-  python3 "$WORKER" >> "$LOGFILE" 2>&1 &
+  "$PYTHON" "$WORKER" >> "$LOGFILE" 2>&1 &
   WORKER_PID=$!
   echo $WORKER_PID > "$PIDFILE"
   wait $WORKER_PID 2>/dev/null
