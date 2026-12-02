@@ -33,13 +33,33 @@ WORKER_URL = f"http://localhost:{os.environ.get('EFFICLAUDE_PORT', '37777')}"
 START_SH = os.path.expanduser("~/.efficlaude/server/start.sh")
 
 
-def get_project_name():
+def _project_root():
+    """Nearest ancestor with .claude/project-config.json, else git toplevel, else cwd."""
+    cwd = os.getcwd()
+    d = Path(cwd).resolve()
+    for candidate in [d, *d.parents]:
+        if (candidate / ".claude" / "project-config.json").is_file():
+            return str(candidate)
     try:
-        config_path = os.path.join(os.getcwd(), ".claude", "project-config.json")
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, cwd=cwd, timeout=3
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    except Exception:
+        pass
+    return cwd
+
+
+def get_project_name():
+    root = _project_root()
+    try:
+        config_path = os.path.join(root, ".claude", "project-config.json")
         with open(config_path) as f:
             return json.load(f).get("project_name", "unknown")
     except Exception:
-        return os.path.basename(os.getcwd())
+        return os.path.basename(root)
 
 
 def ensure_worker(wait_secs=3):
@@ -78,7 +98,7 @@ def check_uncommitted():
 
 def auto_export(project):
     try:
-        export_path = os.path.join(os.getcwd(), ".claude", "memory-export.json")
+        export_path = os.path.join(_project_root(), ".claude", "memory-export.json")
         if os.path.exists(export_path):
             if time.time() - os.path.getmtime(export_path) < 3600:
                 return
